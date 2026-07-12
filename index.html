@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Zal Dasturi</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Inter:wght@400;500;700&display=swap');
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #EFEEE9; }
+  input { font-family: inherit; }
+  input:focus, button:focus-visible { outline: 2px solid #17181A; outline-offset: 1px; }
+  .exname { background: transparent; border: none; border-bottom: 1px dashed transparent; font-weight: 700; font-size: 15px; width: 100%; padding: 2px 0; color: #17181A; }
+  .exname:hover, .exname:focus { border-bottom-color: #B9B7AE; }
+  .mini { width: 100%; border: 1px solid #D8D6CD; border-radius: 6px; padding: 6px 4px; text-align: center; font-size: 13px; background: #FBFAF7; }
+  .setinput { width: 100%; border: 1.5px solid #D8D6CD; border-radius: 8px; padding: 10px 4px; font-size: 14px; background: #fff; text-align: center; }
+  .setinput:focus { border-color: #17181A; }
+  .chip { border: 1.5px solid #C9C7BE; background: transparent; border-radius: 999px; padding: 6px 13px; font-size: 13px; font-weight: 600; cursor: pointer; color: #55554E; }
+  .chip.on { background: #17181A; color: #EFEEE9; border-color: #17181A; }
+  .daytab { flex: 1; border: none; cursor: pointer; padding: 11px 0 9px; font-family: 'Barlow Condensed'; font-weight: 800; font-size: 19px; letter-spacing: .06em; text-transform: uppercase; background: #E3E1D8; color: #7A7970; border-top: 4px solid transparent; }
+  .ghostbtn { background: transparent; border: 1.5px dashed #B9B7AE; border-radius: 10px; width: 100%; padding: 12px; font-size: 14px; font-weight: 600; color: #55554E; cursor: pointer; }
+  .xbtn { background: transparent; border: none; cursor: pointer; color: #A6A49B; font-size: 15px; padding: 4px 6px; line-height: 1; }
+  .ssbtn { background: transparent; border: none; cursor: pointer; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; padding: 3px 7px; border-radius: 5px; }
+  .linkedit { width: 100%; border: 1.5px solid #1D4FA1; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; background: #fff; margin-top: 6px; }
+  .setrow { display: grid; grid-template-columns: 44px 1fr 18px 1fr; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .setlabel { font-size: 10px; font-weight: 800; color: #B0AEA4; letter-spacing: .05em; }
+  .xmark { text-align: center; color: #B0AEA4; font-weight: 700; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ─── Telegram sozlash ───
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const cloud = tg && tg.CloudStorage && tg.initData ? tg.CloudStorage : null;
+
+// ─── Saqlash: Telegram CloudStorage (4KB limit → bo'laklab saqlaymiz), tashqarida localStorage ───
+const CHUNK = 3800;
+const cGet = (k) => new Promise((res) => cloud.getItem(k, (e, v) => res(e ? null : v)));
+const cSet = (k, v) => new Promise((res, rej) => cloud.setItem(k, v, (e, ok) => e ? rej(e) : res(ok)));
+
+async function saveJSON(json) {
+  if (!cloud) { localStorage.setItem("fb2", json); return; }
+  const n = Math.ceil(json.length / CHUNK);
+  for (let i = 0; i < n; i++) await cSet("fb2_" + i, json.slice(i * CHUNK, (i + 1) * CHUNK));
+  await cSet("fb2_n", String(n));
+}
+async function loadJSON() {
+  if (!cloud) return localStorage.getItem("fb2");
+  const n = parseInt(await cGet("fb2_n")) || 0;
+  if (!n) return null;
+  let s = "";
+  for (let i = 0; i < n; i++) s += (await cGet("fb2_" + i)) || "";
+  return s || null;
+}
+
+// ─── Dastur shabloni ───
+const PLATE = ["#C8302E", "#1D4FA1", "#D99A0B"];
+let _id = 0;
+const uid = () => `ex_${Date.now()}_${_id++}`;
+const emptyLogs = () => ({ 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] });
+const mkEx = (name, sets, reps, rir = "1-2", rest = "90", superset = false, link = "") => ({
+  id: uid(), name, sets, reps, rir, rest, superset, link, logs: emptyLogs(),
+});
+
+const dayTemplate = () => [
+  { name: "Day 1", exercises: [
+    mkEx("Incline Chest Press Machine", "3", "10-12", "1-2", "90"),
+    mkEx("Seated Shoulder Press Machine", "3", "10-12", "1-2", "90"),
+    mkEx("Leg Extensions", "4", "10-12", "1-2", "90"),
+    mkEx("Seated Barbell Curl", "3", "10-12", "1-2", "60"),
+    mkEx("Cable Rope Overhead Tricep Extension", "3", "12-15", "1-2", "60"),
+    mkEx("Underhand Lat Pulldown", "3", "10-12", "1-2", "90"),
+    mkEx("Cable Crunch", "3", "12-15", "1-2", "60", true),
+    mkEx("Plank", "3", "40-60 son", "—", "60", true),
+  ]},
+  { name: "Day 2", exercises: [
+    mkEx("Chest Supported T-Bar Row", "3", "10-12", "1-2", "90"),
+    mkEx("Chest Fly Machine", "3", "10-15", "1-2", "60"),
+    mkEx("Machine Preacher Curl", "3", "8-12", "1-2", "60"),
+    mkEx("Standing DB Side Lateral Raises", "3", "12-15", "1-2", "60"),
+    mkEx("Straight Bar Cable Pushdown", "2", "10-12", "1-2", "60"),
+    mkEx("Seated Leg Curl", "4", "10-12", "1-2", "90"),
+    mkEx("Standing Calf Raise Machine", "3", "10-12", "1-2", "60", true),
+    mkEx("Seated Calf Raise Machine", "3", "10-12", "1-2", "60", true),
+  ]},
+  { name: "Day 3", exercises: [
+    mkEx("Leg Press Wide Stance", "4", "12-15", "1-2", "90"),
+    mkEx("Lying Leg Curl", "3", "10-12", "1-2", "90"),
+    mkEx("Smith Machine Incline Bench Press", "2", "8-12", "1-2", "90"),
+    mkEx("Pec Deck", "2", "10-13", "1-2", "60"),
+    mkEx("DB Shrugs", "3", "12-15", "1-2", "60"),
+    mkEx("Hyperextensions", "3", "12-15", "1-2", "60", true),
+    mkEx("Hanging Leg Raise", "3", "15-20", "1-2", "60", true),
+  ]},
+];
+
+const defaultState = () => ({
+  blocks: [
+    { name: "Blok 1", days: dayTemplate() },
+    { name: "Blok 2", days: dayTemplate() },
+  ],
+});
+
+const ytLink = (name) =>
+  `https://www.youtube.com/results?search_query=${encodeURIComponent("how to " + name + " proper form")}`;
+
+const migrate = (s) => {
+  for (const b of s.blocks) for (const d of b.days) for (const ex of d.exercises) {
+    if (ex.link === undefined) ex.link = "";
+    if (ex.rir === undefined) ex.rir = "1-2";
+    if (ex.rest === undefined) ex.rest = "90";
+    if (!ex.logs) ex.logs = emptyLogs();
+    for (let w = 1; w <= 6; w++) {
+      if (!Array.isArray(ex.logs[w])) ex.logs[w] = [];
+      ex.logs[w] = ex.logs[w].map((v) =>
+        v && typeof v === "object" ? { kg: v.kg || "", reps: v.reps || "" } : { kg: "", reps: "" });
+    }
+  }
+  return s;
+};
+
+function App() {
+  const [state, setState] = useState(null);
+  const [block, setBlock] = useState(0);
+  const [day, setDay] = useState(0);
+  const [week, setWeek] = useState(1);
+  const [linkEdit, setLinkEdit] = useState(null);
+  const [saved, setSaved] = useState("...");
+  const timer = useRef(null);
+  const loaded = useRef(false);
+
+  useEffect(() => {
+    (async () => {
+      let next = null;
+      try {
+        const raw = await loadJSON();
+        if (raw) next = migrate(JSON.parse(raw));
+      } catch {}
+      if (!next) next = defaultState();
+      setState(next);
+      loaded.current = true;
+      setSaved("Saqlangan");
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!loaded.current || !state) return;
+    setSaved("Saqlanmoqda…");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(async () => {
+      try { await saveJSON(JSON.stringify(state)); setSaved("Saqlangan ✓"); }
+      catch { setSaved("Saqlashda xato"); }
+    }, 700);
+    return () => clearTimeout(timer.current);
+  }, [state]);
+
+  const update = useCallback((fn) => {
+    setState((s) => { const c = JSON.parse(JSON.stringify(s)); fn(c); return c; });
+  }, []);
+
+  const setExField = (i, field, val) =>
+    update((s) => { s.blocks[block].days[day].exercises[i][field] = val; });
+
+  const setSetLog = (i, si, field, val) =>
+    update((s) => {
+      const ex = s.blocks[block].days[day].exercises[i];
+      if (!Array.isArray(ex.logs[week])) ex.logs[week] = [];
+      if (!ex.logs[week][si]) ex.logs[week][si] = { kg: "", reps: "" };
+      ex.logs[week][si][field] = val;
+    });
+
+  const addExercise = () =>
+    update((s) => { s.blocks[block].days[day].exercises.push(mkEx("Yangi mashq", "3", "10-12")); });
+  const removeExercise = (i) =>
+    update((s) => { s.blocks[block].days[day].exercises.splice(i, 1); });
+  const toggleSuperset = (i) =>
+    update((s) => { const ex = s.blocks[block].days[day].exercises[i]; ex.superset = !ex.superset; });
+
+  if (!state) return (
+    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#EFEEE9", fontFamily: "Inter, sans-serif", color: "#6B6B63" }}>
+      Yuklanmoqda…
+    </div>
+  );
+
+  const exercises = state.blocks[block].days[day].exercises;
+  const accent = PLATE[day];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#EFEEE9", color: "#17181A", fontFamily: "'Inter', system-ui, sans-serif" }}>
+      <header style={{ padding: "20px 18px 14px", maxWidth: 680, margin: "0 auto" }}>
+        <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: ".14em", textTransform: "uppercase", color: "#8A897F" }}>
+          Yog' fazasi · 8 hafta · RIR 1-2
+        </div>
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
+          <h1 style={{ fontFamily: "'Barlow Condensed'", fontWeight: 800, fontSize: 38, margin: "2px 0 0", letterSpacing: ".01em", textTransform: "uppercase" }}>
+            3 kunlik <span style={{ color: accent }}>Full Body</span>
+          </h1>
+          <span style={{ fontSize: 11.5, color: "#8A897F", whiteSpace: "nowrap" }}>{saved}</span>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+          {state.blocks.map((b, i) => (
+            <button key={i} className={`chip ${block === i ? "on" : ""}`} onClick={() => setBlock(i)}>{b.name}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
+          {[1, 2, 3, 4, 5, 6].map((w) => (
+            <button key={w} className={`chip ${week === w ? "on" : ""}`} onClick={() => setWeek(w)} style={{ padding: "6px 11px" }}>
+              {w === 6 ? "6 · Deload" : `${w}-hafta`}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <div style={{ maxWidth: 680, margin: "0 auto", display: "flex" }}>
+        {state.blocks[block].days.map((d, i) => (
+          <button key={i} className="daytab" onClick={() => setDay(i)}
+            style={day === i ? { background: "#FBFAF7", color: "#17181A", borderTopColor: PLATE[i] } : {}}>
+            {d.name}
+          </button>
+        ))}
+      </div>
+
+      <main style={{ maxWidth: 680, margin: "0 auto", background: "#FBFAF7", padding: "14px 14px 40px", minHeight: "60vh" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 4px 10px", fontSize: 11, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#8A897F" }}>
+          <span>Mashqlar</span>
+          <span>{week === 6 ? "Deload haftasi" : `${week}-hafta`}</span>
+        </div>
+
+        {exercises.map((ex, i) => {
+          const prevSS = i > 0 && exercises[i - 1].superset && ex.superset;
+          const nSets = Math.min(Math.max(parseInt(ex.sets) || 1, 1), 8);
+          const logsArr = Array.isArray(ex.logs[week]) ? ex.logs[week] : [];
+          return (
+            <div key={ex.id} style={{ position: "relative" }}>
+              {prevSS && <div style={{ position: "absolute", left: 16, top: -13, height: 13, width: 3, background: accent, opacity: 0.45 }} />}
+              <div style={{ background: "#fff", border: "1px solid #E4E2D9", borderLeft: `4px solid ${ex.superset ? accent : "#E4E2D9"}`, borderRadius: 12, padding: "12px 12px 14px 14px", marginBottom: 12 }}>
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                  <div style={{ fontFamily: "'Barlow Condensed'", fontWeight: 800, fontSize: 20, color: accent, minWidth: 22, textAlign: "center", paddingTop: 1 }}>{i + 1}</div>
+                  <div style={{ flex: 1 }}>
+                    <input className="exname" value={ex.name} onChange={(e) => setExField(i, "name", e.target.value)} aria-label="Mashq nomi" />
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+                      <a href={ex.link && ex.link.trim() ? ex.link.trim() : ytLink(ex.name)} target="_blank" rel="noopener noreferrer"
+                        style={{ fontSize: 12.5, fontWeight: 600, color: ex.link ? "#2AABEE" : "#1D4FA1", textDecoration: "none" }}>
+                        {ex.link && ex.link.includes("t.me") ? "✈ Telegram'da ko'rish" : "▶ Qanday qilinadi (video)"}
+                      </a>
+                      <button className="ssbtn" onClick={() => setLinkEdit(linkEdit === ex.id ? null : ex.id)}
+                        style={{ background: "#EFEEE9", color: "#55554E" }}>🔗 LINK</button>
+                      <button className="ssbtn" onClick={() => toggleSuperset(i)}
+                        style={ex.superset ? { background: accent, color: "#fff" } : { background: "#EFEEE9", color: "#8A897F" }}>SUPERSET</button>
+                    </div>
+                    {linkEdit === ex.id && (
+                      <input className="linkedit" value={ex.link} onChange={(e) => setExField(i, "link", e.target.value)}
+                        placeholder="https://t.me/kanal/123 — Telegram post linki" autoFocus />
+                    )}
+                  </div>
+                  <button className="xbtn" onClick={() => removeExercise(i)} aria-label="O'chirish">✕</button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "52px 72px 52px 62px", gap: 8, marginTop: 10 }}>
+                  {[["Sets","sets"],["Reps","reps"],["RIR","rir"],["Dam (son)","rest"]].map(([label, field]) => (
+                    <div key={field}>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: "#8A897F", marginBottom: 3, textTransform: "uppercase" }}>{label}</div>
+                      <input className="mini" value={ex[field]} onChange={(e) => setExField(i, field, e.target.value)} />
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "44px 1fr 18px 1fr", gap: 6, marginBottom: 4 }}>
+                    <div></div>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: "#8A897F", textAlign: "center" }}>KG</div>
+                    <div></div>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: "#8A897F", textAlign: "center" }}>REPS</div>
+                  </div>
+                  {Array.from({ length: nSets }).map((_, si) => {
+                    const log = logsArr[si] || { kg: "", reps: "" };
+                    return (
+                      <div className="setrow" key={si}>
+                        <div className="setlabel">SET {si + 1}</div>
+                        <input className="setinput" inputMode="decimal" value={log.kg || ""}
+                          onChange={(e) => setSetLog(i, si, "kg", e.target.value)} placeholder="40" />
+                        <div className="xmark">×</div>
+                        <input className="setinput" inputMode="numeric" value={log.reps || ""}
+                          onChange={(e) => setSetLog(i, si, "reps", e.target.value)} placeholder="12" />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        <button className="ghostbtn" onClick={addExercise}>+ Mashq qo'shish</button>
+
+        <p style={{ fontSize: 12, color: "#8A897F", marginTop: 18, lineHeight: 1.55 }}>
+          Progressiya: har hafta bitta setda +1 takror yoki +2,5 kg. Dam: bazaviyda 90 son,
+          izolyatsiyada 60 son. Plank: KG bo'sh, Reps ga soniya. Yozuvlar Telegram bulutida saqlanadi.
+        </p>
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
