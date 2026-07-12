@@ -29,6 +29,8 @@
   .setrow { display: grid; grid-template-columns: 44px 1fr 18px 1fr; align-items: center; gap: 6px; margin-bottom: 6px; }
   .setlabel { font-size: 10px; font-weight: 800; color: #B0AEA4; letter-spacing: .05em; }
   .xmark { text-align: center; color: #B0AEA4; font-weight: 700; font-size: 13px; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 800; letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .target { font-size: 11.5px; font-weight: 700; color: #1D4FA1; background: #EAF0FA; border-radius: 7px; padding: 5px 9px; margin-top: 10px; display: inline-block; }
 </style>
 </head>
 <body>
@@ -41,7 +43,7 @@ const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
 const cloud = tg && tg.CloudStorage && tg.initData ? tg.CloudStorage : null;
 
-// ─── Saqlash: Telegram CloudStorage (4KB limit → bo'laklab saqlaymiz), tashqarida localStorage ───
+// ─── Saqlash: Telegram CloudStorage (bo'laklab), tashqarida localStorage ───
 const CHUNK = 3800;
 const cGet = (k) => new Promise((res) => cloud.getItem(k, (e, v) => res(e ? null : v)));
 const cSet = (k, v) => new Promise((res, rej) => cloud.setItem(k, v, (e, ok) => e ? rej(e) : res(ok)));
@@ -126,6 +128,79 @@ const migrate = (s) => {
   }
   return s;
 };
+
+// ─── Progress tahlili ───
+const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? 0 : n; };
+const filled = (arr) => (Array.isArray(arr) ? arr : []).filter((s) => s && (num(s.kg) > 0 || num(s.reps) > 0));
+// Hajm: sum(kg × reps); kg yo'q bo'lsa (plank, turnik) — faqat reps yig'indisi
+const volume = (arr) => {
+  const f = filled(arr);
+  if (!f.length) return 0;
+  const anyKg = f.some((s) => num(s.kg) > 0);
+  return f.reduce((t, s) => t + (anyKg ? num(s.kg) * num(s.reps) : num(s.reps)), 0);
+};
+const topRep = (reps) => {
+  const m = String(reps).match(/(\d+)\s*[-–]\s*(\d+)/);
+  if (m) return parseInt(m[2]);
+  const single = String(reps).match(/\d+/);
+  return single ? parseInt(single[0]) : null;
+};
+const bottomRep = (reps) => {
+  const m = String(reps).match(/(\d+)\s*[-–]/);
+  return m ? parseInt(m[1]) : topRep(reps);
+};
+
+// Status: joriy hafta yozuvlari o'tgan hafta bilan solishtiriladi
+function statusFor(ex, week) {
+  if (week <= 1) return null;
+  const prev = filled(ex.logs[week - 1]);
+  const cur = filled(ex.logs[week]);
+  if (!prev.length) return null;
+
+  // O'tgan haftada hamma set rep diapazoni tepasiga yetganmi? → og'irlik oshirish vaqti
+  const top = topRep(ex.reps);
+  const jump = top && prev.length >= (parseInt(ex.sets) || 1) && prev.every((s) => num(s.reps) >= top);
+
+  if (!cur.length) {
+    return jump
+      ? { t: "🔼 OG'IRLIK OSHIR", bg: "#17181A", fg: "#EFEEE9" }
+      : null;
+  }
+  if (cur.length < prev.length) return null; // hali to'liq yozilmagan
+
+  const pv = volume(ex.logs[week - 1]);
+  const cv = volume(ex.logs[week]);
+  if (pv <= 0) return null;
+  const d = (cv - pv) / pv;
+  if (d > 0.02) return { t: "📈 O'SYAPTI", bg: "#DDEEDD", fg: "#1E6B33" };
+  if (d >= -0.02) return { t: "➡️ TURIBDI", bg: "#EFEEE9", fg: "#55554E" };
+  return { t: "⚠️ TO'XTAGAN", bg: "#F8E3E2", fg: "#C8302E" };
+}
+
+// Keyingi maqsad: o'tgan hafta natijasidan avtomatik taklif
+function targetFor(ex, week) {
+  if (week <= 1 || week === 6) return null;
+  const prev = filled(ex.logs[week - 1]);
+  if (!prev.length) return null;
+  const cur = filled(ex.logs[week]);
+  if (cur.length) return null; // yozila boshlagan bo'lsa ko'rsatmaymiz
+
+  const top = topRep(ex.reps);
+  const bot = bottomRep(ex.reps);
+  const anyKg = prev.some((s) => num(s.kg) > 0);
+  if (!anyKg) {
+    const maxR = Math.max(...prev.map((s) => num(s.reps)));
+    return `Maqsad: ${maxR + 1} takror`;
+  }
+  const maxKg = Math.max(...prev.map((s) => num(s.kg)));
+  const allTop = top && prev.length >= (parseInt(ex.sets) || 1) && prev.every((s) => num(s.reps) >= top);
+  if (allTop) {
+    const nk = Math.round((maxKg + 2.5) * 10) / 10;
+    return `Maqsad: ${nk} kg × ${bot || ""}`;
+  }
+  const weakest = Math.min(...prev.map((s) => num(s.reps)));
+  return `Maqsad: ${maxKg} kg × ${weakest + 1}+`;
+}
 
 function App() {
   const [state, setState] = useState(null);
@@ -238,6 +313,8 @@ function App() {
           const prevSS = i > 0 && exercises[i - 1].superset && ex.superset;
           const nSets = Math.min(Math.max(parseInt(ex.sets) || 1, 1), 8);
           const logsArr = Array.isArray(ex.logs[week]) ? ex.logs[week] : [];
+          const st = statusFor(ex, week);
+          const tgt = targetFor(ex, week);
           return (
             <div key={ex.id} style={{ position: "relative" }}>
               {prevSS && <div style={{ position: "absolute", left: 16, top: -13, height: 13, width: 3, background: accent, opacity: 0.45 }} />}
@@ -245,7 +322,10 @@ function App() {
                 <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
                   <div style={{ fontFamily: "'Barlow Condensed'", fontWeight: 800, fontSize: 20, color: accent, minWidth: 22, textAlign: "center", paddingTop: 1 }}>{i + 1}</div>
                   <div style={{ flex: 1 }}>
-                    <input className="exname" value={ex.name} onChange={(e) => setExField(i, "name", e.target.value)} aria-label="Mashq nomi" />
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <input className="exname" value={ex.name} onChange={(e) => setExField(i, "name", e.target.value)} aria-label="Mashq nomi" style={{ flex: 1 }} />
+                      {st && <span className="badge" style={{ background: st.bg, color: st.fg }}>{st.t}</span>}
+                    </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
                       <a href={ex.link && ex.link.trim() ? ex.link.trim() : ytLink(ex.name)} target="_blank" rel="noopener noreferrer"
                         style={{ fontSize: 12.5, fontWeight: 600, color: ex.link ? "#2AABEE" : "#1D4FA1", textDecoration: "none" }}>
@@ -272,6 +352,8 @@ function App() {
                     </div>
                   ))}
                 </div>
+
+                {tgt && <span className="target">🎯 {tgt}</span>}
 
                 <div style={{ marginTop: 12 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "44px 1fr 18px 1fr", gap: 6, marginBottom: 4 }}>
@@ -302,8 +384,11 @@ function App() {
         <button className="ghostbtn" onClick={addExercise}>+ Mashq qo'shish</button>
 
         <p style={{ fontSize: 12, color: "#8A897F", marginTop: 18, lineHeight: 1.55 }}>
-          Progressiya: har hafta bitta setda +1 takror yoki +2,5 kg. Dam: bazaviyda 90 son,
-          izolyatsiyada 60 son. Plank: KG bo'sh, Reps ga soniya. Yozuvlar Telegram bulutida saqlanadi.
+          <b>Belgilar:</b> 🔼 Og'irlik oshir — o'tgan hafta hamma setda rep tepasiga yetdingiz, +2,5 kg qo'shing ·
+          📈 O'syapti — hajm o'tgan haftadan yuqori · ➡️ Turibdi — bir xil · ⚠️ To'xtagan — pasaydi
+          (uyqu/ovqatni tekshiring yoki keyingi hafta shu og'irlikda qoling).
+          🎯 Maqsad — o'tgan hafta natijangizdan avtomatik hisoblanadi, yozishni boshlashingiz bilan yashirinadi.
+          Plank: KG bo'sh, Reps ga soniya. Yozuvlar Telegram bulutida saqlanadi.
         </p>
       </main>
     </div>
